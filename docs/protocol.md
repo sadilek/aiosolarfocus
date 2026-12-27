@@ -71,6 +71,12 @@ For most registers a 0 is a possible reading, so there is nothing to tell the
 two apart. A lifetime counter is the exception: it cannot go back to 0, so a 0
 after anything else decodes to `None`.
 
+A client created during those seconds has no earlier reading. The counters all
+came at once, so one that has counted says the others are loaded too, and their
+0 is real. If all of a component's counters read 0 the first time, the controller
+is still starting or the system is new: a 0 decodes to `None` for the next minute
+and is a reading after that.
+
 ## Sentinel readings
 
 An unconfigured or open sensor channel reports `1300`, `2700` or `65535` rather

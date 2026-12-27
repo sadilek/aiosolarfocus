@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from aiosolarfocus.client import SolarfocusClient
@@ -362,12 +364,64 @@ async def test_a_counter_the_controller_zeroes_while_it_starts_reads_as_nothing(
     assert client.heat_pump.thermal_energy_total == 78783.952
 
 
-async def test_a_counter_that_has_never_counted_reads_zero() -> None:
+class Clock:
+    """What the components take the time from, moved by hand."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.now = 1000.0
+        monkeypatch.setattr("aiosolarfocus.components.base.time", SimpleNamespace(monotonic=lambda: self.now))
+
+
+async def test_a_client_created_while_the_controller_starts_does_not_report_the_zeros(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same restart, with Home Assistant started in the middle of it."""
+    clock = Clock(monkeypatch)
+    client, fake = build()
+    for _ in range(2):
+        result = await client.update()
+        assert result.ok
+        assert client.heat_pump.electrical_energy_total is None
+        assert client.heat_pump.electrical_energy_cooling is None
+        assert client.heat_pump.seasonal_performance is None
+        assert client.heat_pump.raw(HeatPump.electrical_energy_total) == 0
+        clock.now += 5
+
+    put(fake, counter(2316, 24_283_873) | counter(2310, 78_783_952))
+    await client.update()
+    assert client.heat_pump.electrical_energy_total == 24283.873
+    assert client.heat_pump.seasonal_performance == 3.24
+
+    # The minute goes on for the rest: the counters are read in two slices, and
+    # the zeros of one can be older than the values of the other.
+    assert client.heat_pump.electrical_energy_cooling is None
+    clock.now += 50
+    await client.update()
+    assert client.heat_pump.electrical_energy_cooling == 0.0
+
+
+async def test_a_counter_that_has_never_counted_reads_zero_from_the_start() -> None:
     """A heat pump that has never cooled has a cooling energy, and it is 0."""
-    client, _ = build()
+    client, _ = build(values=counter(2316, 24_285_167))
     for _ in range(2):
         await client.update()
+        assert client.heat_pump.electrical_energy_total == 24285.167
         assert client.heat_pump.electrical_energy_cooling == 0.0
+
+
+async def test_the_counters_of_a_new_system_read_zero_after_a_minute(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing has counted, so only time tells it from a controller that is starting."""
+    clock = Clock(monkeypatch)
+    client, fake = build()
+    seen: list[float | None] = []
+    for seconds in (0, 59, 1, 10):
+        clock.now += seconds
+        await client.update()
+        seen.append(client.heat_pump.electrical_energy_total)
+    assert seen == [None, None, 0.0, 0.0]
+
+    put(fake, counter(2316, 112))
+    await client.update()
+    assert client.heat_pump.electrical_energy_total == 0.112
+    assert client.heat_pump.electrical_energy_cooling == 0.0
 
 
 async def test_a_counter_that_really_started_over_is_reported_once_it_counts() -> None:

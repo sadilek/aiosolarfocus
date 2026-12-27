@@ -8,9 +8,11 @@
   that on: 24285 kWh, 0, 24284 kWh. Home Assistant took the 0 for a meter reset
   and added the full 24284 kWh to that day's consumption. Once a lifetime
   counter has read anything else, a 0 is None now, until the counter counts
-  again. This covers the heat pump's energy counters and the biomass boiler's
+  again. A client created during those seconds has no earlier reading, so if all
+  of a component's counters read 0 the first time, a 0 is None for a minute. This
+  covers the heat pump's energy counters and the biomass boiler's
   `pellet_usage_total` and `heat_energy_total`. A counter that has never counted
-  still reads 0.
+  still reads 0, straight away if another one of the component has counted.
 
 ## 0.3.2
 

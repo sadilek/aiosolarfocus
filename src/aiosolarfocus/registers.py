@@ -173,8 +173,9 @@ class Register[T]:
     systems: frozenset[Systems] | None = None
     #: Raw unsigned readings that mean "no measurement" and decode to None.
     sentinels: frozenset[int] = frozenset()
-    #: Counts over the lifetime of the controller, so a 0 after anything else is
-    #: not a reading and decodes to None. See `Component.decode_readings`.
+    #: Counts over the lifetime of the controller, so a 0 after anything else, or
+    #: from a controller that is still starting, is not a reading and decodes to
+    #: None. See `Component.decode_readings`.
     lifetime_counter: bool = False
     bounds: tuple[float, float] | None = None
     step: float | None = None

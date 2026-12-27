@@ -21,6 +21,12 @@ if TYPE_CHECKING:
     from ..layout import Layout
 
 
+#: How long, in seconds, a component whose lifetime counters all read 0 the first
+#: time may just be a controller that is still starting. The one measured had its
+#: counters after 6 s and its last readings after 16 s.
+STARTING_UP = 60.0
+
+
 class RegisterWriter(Protocol):
     """How a component reaches the controller.
 
@@ -89,6 +95,8 @@ class Component:
         self._values: dict[str, Any] = {}
         #: The lifetime counters that have read something other than 0.
         self._counted: set[str] = set()
+        #: From when on a lifetime counter that has not counted may read 0.
+        self._zeros_count_from = 0.0
         self.last_updated: float | None = None
         self.last_error: SolarfocusError | None = None
 
@@ -106,9 +114,9 @@ class Component:
         same behaviour for all of them: this firmware or this system does not
         have the register; the component has not been read yet, or its last read
         failed; the register is reporting one of the values an open sensor
-        channel reports instead of a measurement; or a lifetime counter that has
-        counted reads 0, which a controller that has just started reports. `raw`
-        and `info` tell them apart for the callers that must.
+        channel reports instead of a measurement; or a lifetime counter reads a
+        0 that a controller that has just started reports. `raw` and `info` tell
+        them apart for the callers that must.
         """
         value: V | None = self._values.get(register.name)
         return value
@@ -215,7 +223,15 @@ class Component:
         consumption when the real value comes back. So once a lifetime
         counter has read anything else, a 0 is None. A counter that really did
         start over is reported again as soon as it has counted something.
+
+        The first reading has nothing to compare with. If any of the component's
+        counters has counted, the controller has loaded them and a 0 is real: a
+        heat pump that has never cooled. If all of them read 0, it is either
+        still starting or new, and only time tells, so a 0 is None for the next
+        `STARTING_UP` seconds.
         """
+        now = time.monotonic()
+        counters: dict[str, Any] = {}
         for resolved in self.layout.registers:
             words = tuple(readings[(resolved.kind, address)] for address in resolved.addresses if (resolved.kind, address) in readings)
             if len(words) != resolved.width:
@@ -229,13 +245,17 @@ class Component:
                 sentinels=register.sentinels,
                 decode_fn=register.decode_fn,
             )
-            if register.lifetime_counter:
-                if value:
-                    self._counted.add(resolved.name)
-                elif resolved.name in self._counted:
-                    value = None
             self._values[resolved.name] = value
-        self.last_updated = time.monotonic()
+            if register.lifetime_counter:
+                counters[resolved.name] = value
+
+        self._counted.update(name for name, value in counters.items() if value)
+        if self.last_updated is None and not self._counted:
+            self._zeros_count_from = now + STARTING_UP
+        for name, value in counters.items():
+            if not value and (name in self._counted or now < self._zeros_count_from):
+                self._values[name] = None
+        self.last_updated = now
         self.last_error = None
 
     def mark_failed(self, error: SolarfocusError) -> None:
